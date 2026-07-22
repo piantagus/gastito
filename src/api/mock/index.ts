@@ -7,6 +7,7 @@ const STORAGE_KEYS = {
   expenses: 'gastito_expenses',
   exchangeRates: 'gastito_exchange_rates',
   settings: 'gastito_settings',
+  currentUser: 'gastito_current_user',
 };
 
 // Default users for demo
@@ -87,6 +88,16 @@ const DEFAULT_EXPENSES: Expense[] = [
   },
 ];
 
+// Default exchange rates for demo
+const DEFAULT_EXCHANGE_RATES: ExchangeRate[] = [
+  { from: 'USD', to: 'EUR', rate: 0.88, fetchedAt: new Date().toISOString(), source: 'mock' },
+  { from: 'EUR', to: 'USD', rate: 1 / 0.88, fetchedAt: new Date().toISOString(), source: 'mock' },
+  { from: 'USD', to: 'ARS', rate: 1500, fetchedAt: new Date().toISOString(), source: 'mock' },
+  { from: 'ARS', to: 'USD', rate: 1 / 1500, fetchedAt: new Date().toISOString(), source: 'mock' },
+  { from: 'EUR', to: 'ARS', rate: 1500 / 0.88, fetchedAt: new Date().toISOString(), source: 'mock' },
+  { from: 'ARS', to: 'EUR', rate: 0.88 / 1500, fetchedAt: new Date().toISOString(), source: 'mock' },
+];
+
 /**
  * Initialize mock data if not present in localStorage
  */
@@ -96,6 +107,7 @@ export function initMockData(): void {
   const users = localStorage.getItem(STORAGE_KEYS.users);
   const categories = localStorage.getItem(STORAGE_KEYS.categories);
   const expenses = localStorage.getItem(STORAGE_KEYS.expenses);
+  const exchangeRates = localStorage.getItem(STORAGE_KEYS.exchangeRates);
 
   if (!users) {
     localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(DEFAULT_USERS));
@@ -105,6 +117,9 @@ export function initMockData(): void {
   }
   if (!expenses) {
     localStorage.setItem(STORAGE_KEYS.expenses, JSON.stringify(DEFAULT_EXPENSES));
+  }
+  if (!exchangeRates) {
+    localStorage.setItem(STORAGE_KEYS.exchangeRates, JSON.stringify(DEFAULT_EXCHANGE_RATES));
   }
 }
 
@@ -295,6 +310,21 @@ export function getCachedExchangeRates(): ExchangeRate[] {
  */
 export function cacheExchangeRates(rates: ExchangeRate[]): void {
   localStorage.setItem(STORAGE_KEYS.exchangeRates, JSON.stringify(rates));
+}
+
+/**
+ * Get the current user ID (defaults to first user)
+ */
+export function getCurrentUserId(): string {
+  if (typeof window === 'undefined') return DEFAULT_USERS[0].id;
+  return localStorage.getItem(STORAGE_KEYS.currentUser) || DEFAULT_USERS[0].id;
+}
+
+/**
+ * Set the current user ID
+ */
+export function setCurrentUserId(id: string): void {
+  localStorage.setItem(STORAGE_KEYS.currentUser, id);
 }
 
 /**

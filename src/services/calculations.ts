@@ -1,4 +1,22 @@
-import { User, UserBalance, Expense, Category } from '../types';
+import { User, UserBalance, Expense, Category, ExchangeRate } from '../types';
+
+/**
+ * Build a map of currency -> conversion rate to targetCurrency
+ * from an array of ExchangeRate objects.
+ */
+function buildConversionMap(rates: ExchangeRate[], targetCurrency: string): Map<string, number> {
+  const map = new Map<string, number>();
+  map.set(targetCurrency, 1);
+  for (const rate of rates) {
+    if (rate.to === targetCurrency) {
+      map.set(rate.from, rate.rate);
+    }
+    if (rate.from === targetCurrency) {
+      map.set(rate.to, 1 / rate.rate);
+    }
+  }
+  return map;
+}
 
 /**
  * Calculate equal split between users
@@ -13,13 +31,15 @@ export function calculateEqualSplit(expense: Expense): Map<string, number> {
 }
 
 /**
- * Calculate user balances (synchronous, uses expense currency directly)
+ * Calculate user balances (converts all expenses to targetCurrency)
  */
 export function calculateBalances(
   expenses: Expense[],
   users: User[],
-  targetCurrency: string
+  targetCurrency: string,
+  exchangeRates: ExchangeRate[] = []
 ): UserBalance[] {
+  const toTargetRate = buildConversionMap(exchangeRates, targetCurrency);
   const userPaid = new Map<string, number>();
   const userOwed = new Map<string, number>();
 
@@ -30,10 +50,12 @@ export function calculateBalances(
 
   for (const expense of expenses) {
     const paidBy = expense.paidBy;
-    const share = expense.amount / expense.splitBetween.length;
+    const rate = toTargetRate.get(expense.currency) ?? 1;
+    const amountInTarget = expense.amount * rate;
+    const share = amountInTarget / expense.splitBetween.length;
 
-    // Add full amount to who paid (in original currency for now)
-    userPaid.set(paidBy, (userPaid.get(paidBy) || 0) + expense.amount);
+    // Add converted amount to who paid
+    userPaid.set(paidBy, (userPaid.get(paidBy) || 0) + amountInTarget);
 
     // Add share to each participant's owed
     for (const participantId of expense.splitBetween) {
@@ -57,14 +79,17 @@ export function calculateBalances(
 }
 
 /**
- * Calculate category breakdown
+ * Calculate category breakdown (converts all expenses to targetCurrency)
  */
 export function calculateCategoryBreakdown(
   expenses: Expense[],
   categories: Category[],
   userId?: string,
-  targetCurrency: string = 'USD'
+  targetCurrency: string = 'USD',
+  exchangeRates: ExchangeRate[] = []
 ): Array<{ categoryId: string; name: string; icon: string; color: string; amount: number }> {
+  const toTargetRate = buildConversionMap(exchangeRates, targetCurrency);
+
   const filteredExpenses = userId
     ? expenses.filter(e => e.splitBetween.includes(userId) || e.paidBy === userId)
     : expenses;
@@ -72,7 +97,9 @@ export function calculateCategoryBreakdown(
   const totals: Record<string, number> = {};
 
   filteredExpenses.forEach(expense => {
-    const share = expense.amount / expense.splitBetween.length;
+    const rate = toTargetRate.get(expense.currency) ?? 1;
+    const amountInTarget = expense.amount * rate;
+    const share = amountInTarget / expense.splitBetween.length;
     expense.categories.forEach(catId => {
       if (!totals[catId]) totals[catId] = 0;
       totals[catId] += share;
@@ -91,4 +118,36 @@ export function calculateCategoryBreakdown(
       };
     })
     .sort((a, b) => b.amount - a.amount);
+}
+
+/**
+ * Compute pairwise balance between two users.
+ * Positive return means `fromUserId` is owed by `toUserId`.
+ * All amounts are converted to targetCurrency.
+ */
+export function computePairwiseBalance(
+  fromUserId: string,
+  toUserId: string,
+  expenses: Expense[],
+  exchangeRates: ExchangeRate[],
+  targetCurrency: string
+): number {
+  const toTargetRate = buildConversionMap(exchangeRates, targetCurrency);
+  let balance = 0;
+
+  for (const expense of expenses) {
+    if (!expense.splitBetween.includes(fromUserId) || !expense.splitBetween.includes(toUserId)) continue;
+
+    const rate = toTargetRate.get(expense.currency) ?? 1;
+    const amountInTarget = expense.amount * rate;
+    const share = amountInTarget / expense.splitBetween.length;
+
+    if (expense.paidBy === fromUserId) {
+      balance += share;
+    } else if (expense.paidBy === toUserId) {
+      balance -= share;
+    }
+  }
+
+  return Math.round(balance * 100) / 100;
 }
