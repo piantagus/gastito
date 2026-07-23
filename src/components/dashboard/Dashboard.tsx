@@ -1,4 +1,4 @@
-import React, { useReducer } from 'react';
+import React, { useReducer, useState, useCallback } from 'react';
 import {
   getUsers,
   getCategories,
@@ -6,12 +6,16 @@ import {
   getCachedExchangeRates,
   getCurrentUserId,
   setCurrentUserId,
+  createExpense,
+  deleteExpense,
+  getCategoryById,
 } from '../../api/mock';
-import { calculateBalances, calculateCategoryBreakdown, computePairwiseBalance } from '../../services/calculations';
+import { calculateBalances } from '../../services/calculations';
 import { formatCurrency } from '../../services/currency';
 
 export const Dashboard: React.FC = () => {
   const [, forceRefresh] = useReducer(x => x + 1, 0);
+  const refresh = useCallback(() => forceRefresh(), []);
 
   const users = getUsers();
   const categories = getCategories();
@@ -20,113 +24,339 @@ export const Dashboard: React.FC = () => {
   const currentUserId = getCurrentUserId();
   const currentUser = users.find(u => u.id === currentUserId) || users[0];
 
-  const balances = calculateBalances(expenses, users, 'USD', exchangeRates);
-  const categoryBreakdown = calculateCategoryBreakdown(expenses, categories, currentUserId, 'USD', exchangeRates);
-  const recentExpenses = expenses
-    .filter(e => e.paidBy === currentUserId || e.splitBetween.includes(currentUserId))
-    .slice(0, 5);
+  const allUserIds = users.map(u => u.id);
 
-  const handleUserChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    setCurrentUserId(e.target.value);
-    forceRefresh();
-  };
+  const balances = calculateBalances(expenses, users, 'USD', exchangeRates);
+
+  // Calculator state
+  const [activeUser, setActiveUser] = useState(currentUser.id);
+  const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  const [entry, setEntry] = useState('');
+  const [entering, setEntering] = useState(false);
+  const [mode, setMode] = useState<'BALANCE' | 'ENTER AMOUNT' | 'SAVED'>('BALANCE');
+  const [subText, setSubText] = useState('');
+
+  // Participants for the split — defaults to all users, payer is always included
+  const [participants, setParticipants] = useState<string[]>(allUserIds);
+
+  const activeUserObj = users.find(u => u.id === activeUser) || users[0];
+  const activeBalance = balances.find(b => b.userId === activeUser);
+  const netBalance = activeBalance?.netBalance || 0;
+
+  const recentExpenses = [...expenses]
+    .filter(e => e.paidBy === activeUser || e.splitBetween.includes(activeUser))
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    .slice(0, 10);
+
+  const totalRecent = recentExpenses.reduce((sum, e) => sum + e.amount, 0);
+
+  const getUserName = (id: string) => users.find(u => u.id === id)?.name || 'Unknown';
+
+  // Show balance on the LCD
+  const showBalance = useCallback(() => {
+    setEntering(false);
+    setEntry('');
+    setParticipants(allUserIds);
+    const b = balances.find(bal => bal.userId === activeUser);
+    const net = b?.netBalance || 0;
+    setMode('BALANCE');
+    setSubText(net >= 0 ? 'YOU ARE OWED ▲' : 'YOU OWE ▼');
+  }, [activeUser, balances, allUserIds]);
+
+  // Switch who paid. Tap user again to toggle them out of the split.
+  const handleUserClick = useCallback((userId: string) => {
+    if (userId === activeUser) {
+      // Toggle the payer out of the split? No — payer must be in.
+      // Instead, switch to entering mode if not already, or cycle back.
+      return;
+    }
+    // Switch payer
+    setActiveUser(userId);
+    setCurrentUserId(userId);
+    // Ensure the new payer is in the participant list
+    setParticipants(prev => prev.includes(userId) ? prev : [...prev, userId]);
+    if (!entering) showBalance();
+  }, [activeUser, entering, showBalance]);
+
+  // Toggle a participant on/off (only for non-active users)
+  const toggleParticipant = useCallback((userId: string) => {
+    if (userId === activeUser) return; // payer is always included
+    setParticipants(prev =>
+      prev.includes(userId)
+        ? prev.filter(id => id !== userId)
+        : [...prev, userId]
+    );
+  }, [activeUser]);
+
+  // Switch category
+  const handleCategoryClick = useCallback((catId: string) => {
+    setActiveCategory(prev => prev === catId ? null : catId);
+  }, []);
+
+  // Keypad press
+  const handleKeyPress = useCallback((key: string) => {
+    if (/[0-9]/.test(key)) {
+      if (!entering) {
+        setEntering(true);
+        setEntry(key);
+        setMode('ENTER AMOUNT');
+        setSubText(`${participants.length} USERS · PRESS SPLIT =`);
+      } else {
+        setEntry(prev => prev + key);
+      }
+    } else if (key === '.') {
+      if (!entering) {
+        setEntering(true);
+        setEntry('0.');
+        setMode('ENTER AMOUNT');
+        setSubText(`${participants.length} USERS · PRESS SPLIT =`);
+      } else if (!entry.includes('.')) {
+        setEntry(prev => prev + '.');
+      }
+    } else if (key === 'C') {
+      showBalance();
+    } else if (key === '←') {
+      if (entering && entry.length > 0) {
+        setEntry(prev => prev.slice(0, -1));
+        if (entry.length === 1) showBalance();
+      }
+    }
+  }, [entering, entry, participants.length, showBalance]);
+
+  // Keep subtext in sync with participants during entering mode
+  React.useEffect(() => {
+    if (entering) {
+      setSubText(`${participants.length} USER${participants.length !== 1 ? 'S' : ''} · PRESS SPLIT =`);
+    }
+  }, [participants, entering]);
+
+  // SPLIT = action
+  const handleSplit = useCallback(() => {
+    if (!entering || !entry) return;
+    const total = parseFloat(entry);
+    if (isNaN(total) || total <= 0) return;
+
+    const share = total / participants.length;
+
+    // Build description with user names
+    const payerName = activeUserObj.name;
+    const participantNames = participants
+      .map(id => users.find(u => u.id === id)?.name || '')
+      .join(', ');
+
+    createExpense({
+      description: activeCategory
+        ? `${categories.find(c => c.id === activeCategory)?.icon || ''} Split`
+        : 'Split expense',
+      amount: total,
+      currency: 'USD',
+      date: new Date().toISOString(),
+      paidBy: activeUser,
+      splitBetween: participants,
+      categories: activeCategory ? [activeCategory] : [],
+      notes: `${payerName} paid ${formatCurrency(total, 'USD')} split between ${participantNames}`,
+    });
+
+    setMode('SAVED');
+    setSubText(`${formatCurrency(share, 'USD')} × ${participants.length} USER${participants.length !== 1 ? 'S' : ''}`);
+    setEntering(false);
+    setEntry('');
+    setTimeout(() => {
+      refresh();
+      showBalance();
+    }, 1500);
+  }, [entering, entry, activeUser, activeCategory, participants, users, categories, activeUserObj, refresh, showBalance]);
+
+  // Delete expense
+  const handleDeleteExpense = useCallback((expId: string) => {
+    deleteExpense(expId);
+    refresh();
+    showBalance();
+  }, [refresh, showBalance]);
+
+  // Get display value
+  let displayValue: string;
+  let displaySmall = false;
+  if (entering) {
+    displayValue = entry || '0';
+    if (displayValue.length > 10) displaySmall = true;
+  } else {
+    const abs = Math.abs(netBalance);
+    displayValue = formatCurrency(abs, 'USD');
+    if (displayValue.length > 12) displaySmall = true;
+  }
+
+  // Get active user label
+  const userIndex = users.findIndex(u => u.id === activeUser);
+  const userLabel = `M${userIndex + 1} · ${activeUserObj.name.toUpperCase()}`;
 
   return (
-    <div className="px-4 py-4 sm:px-6 sm:py-8 max-w-6xl mx-auto space-y-4 sm:space-y-6">
-      {/* User Selector */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 sm:p-6">
-        <label className="block text-sm font-medium text-gray-700 mb-2">Viewing as:</label>
-        <select
-          value={currentUserId}
-          onChange={handleUserChange}
-          className="w-full sm:max-w-xs p-2.5 border border-gray-300 rounded-lg text-sm bg-white"
-        >
-          {users.map(u => (
-            <option key={u.id} value={u.id}>{u.name}</option>
-          ))}
-        </select>
-      </div>
+    <>
+      {/* ========== CALCULATOR ========== */}
+      <div className="calculator">
+        <div className="brand-row">
+          <div className="brand">GASTITO <span className="sub">· SPLIT</span></div>
+          <div className="solar"></div>
+        </div>
 
-      {/* Balances */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200">
-        <h2 className="text-lg sm:text-2xl font-bold p-4 sm:p-6 pb-2 sm:pb-3">Balances</h2>
-        <div className="p-4 sm:p-6 pt-0 sm:pt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {users.map(user => {
-            const isCurrentUser = user.id === currentUserId;
-            const balance = balances.find(b => b.userId === user.id);
-            const net = balance?.netBalance || 0;
+        {/* LCD Display */}
+        <div className="display">
+          <div className="display-label">
+            <span>{mode}</span>
+            <span className="user-badge">{userLabel}</span>
+          </div>
+          <div className={`display-value ${displaySmall ? 'small' : ''}`}>
+            {entering ? (entry || '0') : displayValue}
+          </div>
+          <div className="display-sub">{subText}</div>
+        </div>
 
-            if (isCurrentUser) {
-              return (
-                <div key={user.id} className="bg-blue-50 rounded-lg p-4 border border-blue-200 ring-1 ring-blue-300">
-                  <div className="flex justify-between items-start mb-1">
-                    <span className="font-medium text-gray-900 text-sm sm:text-base">You ({user.name})</span>
-                    <span className={`text-sm sm:text-base font-semibold ${net >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                      {formatCurrency(net, 'USD')}
-                    </span>
-                  </div>
-                  <div className={`text-xs sm:text-sm ${net >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-                    {net >= 0 ? 'You are owed overall' : 'You owe overall'}
-                  </div>
-                </div>
-              );
-            }
-
-            const pairwiseBalance = computePairwiseBalance(currentUserId, user.id, expenses, exchangeRates, 'USD');
-            const absAmount = Math.abs(pairwiseBalance);
+        {/* Memory Row — Users */}
+        {/*
+          Active user (who paid) = blue highlight
+          Other selected participants = orange outline
+          Unselected users = dimmed
+          Tap a non-active user to toggle them in/out of the split
+        */}
+        <div className="memory-row">
+          {users.map((user, idx) => {
+            const isPayer = user.id === activeUser;
+            const isSelected = participants.includes(user.id);
+            let className = '';
+            if (isPayer) className = 'active';
+            else if (isSelected) className = 'in-split';
+            // else no extra class
 
             return (
-              <div key={user.id} className="bg-gray-50 rounded-lg p-4 border border-gray-200">
-                <div className="flex justify-between items-start mb-1">
-                  <span className="font-medium text-gray-900 text-sm sm:text-base">{user.name}</span>
-                  <span className={`text-sm sm:text-base font-semibold ${net >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                    {formatCurrency(net, 'USD')}
-                  </span>
-                </div>
-                <div className={`text-xs sm:text-sm ${pairwiseBalance >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-                  {pairwiseBalance > 0
-                    ? `${user.name} owes you ${formatCurrency(pairwiseBalance, 'USD')}`
-                    : pairwiseBalance < 0
-                      ? `You owe ${user.name} ${formatCurrency(absAmount, 'USD')}`
-                      : 'Settled up'}
-                </div>
-              </div>
+              <button
+                key={user.id}
+                className={className}
+                onClick={() => isPayer ? handleUserClick(user.id) : toggleParticipant(user.id)}
+                onDoubleClick={() => !isPayer && handleUserClick(user.id)}
+                title={
+                  isPayer
+                    ? `${user.name} (who paid) — double-tap another user to switch payer`
+                    : isSelected
+                      ? `${user.name} — included in split (tap to remove)`
+                      : `${user.name} — excluded (tap to include)`
+                }
+              >
+                <span className="m-label">
+                  {isPayer ? 'PAID' : isSelected ? 'IN' : 'OUT'}
+                </span>
+                {user.name}
+              </button>
             );
           })}
         </div>
+
+        {/* Function Row — Categories */}
+        <div className="function-row">
+          {categories.map(cat => (
+            <button
+              key={cat.id}
+              className={activeCategory === cat.id ? 'active' : ''}
+              onClick={() => handleCategoryClick(cat.id)}
+              title={cat.name}
+            >
+              {cat.icon}
+            </button>
+          ))}
+        </div>
+
+        {/* Keypad */}
+        <div className="keypad">
+          <button data-key="7" onClick={() => handleKeyPress('7')}>7</button>
+          <button data-key="8" onClick={() => handleKeyPress('8')}>8</button>
+          <button data-key="9" onClick={() => handleKeyPress('9')}>9</button>
+          <button className="clear" data-key="C" onClick={() => handleKeyPress('C')}>C</button>
+
+          <button data-key="4" onClick={() => handleKeyPress('4')}>4</button>
+          <button data-key="5" onClick={() => handleKeyPress('5')}>5</button>
+          <button data-key="6" onClick={() => handleKeyPress('6')}>6</button>
+          <button className="op" data-key="←" onClick={() => handleKeyPress('←')}>⌫</button>
+
+          <button data-key="1" onClick={() => handleKeyPress('1')}>1</button>
+          <button data-key="2" onClick={() => handleKeyPress('2')}>2</button>
+          <button data-key="3" onClick={() => handleKeyPress('3')}>3</button>
+          <button className="op ent" data-key="ENT" onClick={() => {
+            if (entering && entry) handleSplit();
+          }} disabled={!entering || !entry} style={{ opacity: entering && entry ? 1 : 0.3 }}>
+            ENT
+          </button>
+
+          <button data-key="0" onClick={() => handleKeyPress('0')}>0</button>
+          <button data-key="." onClick={() => handleKeyPress('.')}>.</button>
+          <button
+            className="op"
+            data-key="PARTY"
+            onClick={() => {
+              // Reset participants to all users
+              setParticipants(allUserIds);
+            }}
+            style={{ fontSize: 10, letterSpacing: 0.5 }}
+            title="Include all users"
+          >
+            ALL
+          </button>
+          <button className="equals" data-key="SPLIT" onClick={handleSplit}>
+            SPLIT =
+          </button>
+        </div>
       </div>
 
-      {/* Recent Expenses */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200">
-        <h2 className="text-lg sm:text-2xl font-bold p-4 sm:p-6 pb-2 sm:pb-3">Recent Expenses</h2>
-        <div className="divide-y divide-gray-100">
-          {recentExpenses.map(expense => (
-            <div key={expense.id} className="p-4 sm:px-6 sm:py-4 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1">
-              <div>
-                <div className="font-medium text-gray-900 text-sm sm:text-base">{expense.description}</div>
-                <div className="text-xs sm:text-sm text-gray-500">{new Date(expense.date).toLocaleDateString()}</div>
+      {/* ========== PAPER TAPE (Recent Expenses) ========== */}
+      <div className="tape-wrap">
+        <div className="tape">
+          <div className="tape-header">
+            <h3>· RECENT EXPENSES ·</h3>
+            <span style={{ fontSize: 10, opacity: 0.5 }}>{activeUserObj.name}</span>
+          </div>
+
+          {recentExpenses.length === 0 && (
+            <div className="tape-empty">— no expenses yet —</div>
+          )}
+
+          {recentExpenses.map(exp => {
+            const catIcon = exp.categories.length > 0
+              ? (getCategoryById(exp.categories[0])?.icon || '')
+              : '';
+            return (
+              <div key={exp.id} className="tape-row">
+                <div className="tape-desc">
+                  <span className="desc">{catIcon} {exp.description}</span>
+                  <span className="meta">
+                    {getUserName(exp.paidBy)} · {new Date(exp.date).toLocaleDateString()}
+                    {exp.currency !== 'USD' ? ` · ${exp.currency}` : ''}
+                    {' · '}{exp.splitBetween.length} users
+                  </span>
+                </div>
+                <span className="amt">
+                  {formatCurrency(exp.amount, exp.currency)}
+                </span>
+                <button
+                  className="tape-del"
+                  onClick={() => handleDeleteExpense(exp.id)}
+                  title="Delete"
+                >
+                  ✕
+                </button>
               </div>
-              <div className="text-blue-600 font-semibold text-sm sm:text-base">{formatCurrency(expense.amount, expense.currency)}</div>
-            </div>
-          ))}
-          {recentExpenses.length === 0 && <p className="p-4 sm:p-6 text-gray-500 text-sm text-center">No expenses yet.</p>}
-        </div>
-      </div>
+            );
+          })}
 
-      {/* Category Spending */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200">
-        <h2 className="text-lg sm:text-2xl font-bold p-4 sm:p-6 pb-2 sm:pb-3">Category Spending</h2>
-        <div className="p-4 sm:p-6 pt-0 sm:pt-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          {categoryBreakdown.slice(0, 5).map(cat => (
-            <div key={cat.categoryId} className="bg-gray-50 rounded-lg p-3 sm:p-4 border border-gray-200 text-center">
-              <div className="text-2xl sm:text-3xl mb-1">{cat.icon}</div>
-              <div className="font-medium text-gray-900 text-xs sm:text-sm truncate">{cat.name}</div>
-              <div className="text-blue-600 font-semibold text-xs sm:text-sm mt-1">{formatCurrency(cat.amount, 'USD')}</div>
+          {recentExpenses.length > 0 && (
+            <div className="tape-total">
+              <span>TOTAL</span>
+              <span>{formatCurrency(totalRecent, 'USD')}</span>
             </div>
-          ))}
-          {categoryBreakdown.length === 0 && <p className="col-span-full text-gray-500 text-sm text-center py-4">No category data yet.</p>}
+          )}
+
+          <div className="tape-footer">
+            · TAP USERS TO SELECT · ALL = INCLUDE EVERYONE ·
+          </div>
         </div>
       </div>
-    </div>
+    </>
   );
 };
