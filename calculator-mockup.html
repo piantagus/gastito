@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gastito — Calculator Concept</title>
+<style>
+  :root {
+    --calc-body: #2a2d34;
+    --calc-body-dark: #1e2025;
+    --lcd-bg: #cfe0a8;
+    --lcd-bg-dark: #b8cb8e;
+    --lcd-ink: #33391f;
+    --key: #3d4149;
+    --key-top: #4a4f59;
+    --key-op: #e8890c;
+    --key-op-top: #ffa029;
+    --key-clear: #c94f4f;
+    --key-clear-top: #e06565;
+    --key-eq: #4f9e57;
+    --key-eq-top: #66bd6f;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+    padding: 40px 16px;
+    background: radial-gradient(ellipse at 50% 30%, #3a3f47 0%, #23262c 60%, #191b1f 100%);
+    font-family: -apple-system, "Helvetica Neue", Arial, sans-serif;
+  }
+
+  /* ============ CALCULATOR BODY ============ */
+  .calculator {
+    width: 340px;
+    padding: 22px 20px 26px;
+    border-radius: 26px;
+    background: linear-gradient(160deg, var(--calc-body) 0%, var(--calc-body-dark) 100%);
+    box-shadow:
+      0 30px 60px rgba(0,0,0,.55),
+      0 2px 0 rgba(255,255,255,.08) inset,
+      0 -3px 8px rgba(0,0,0,.4) inset;
+    user-select: none;
+  }
+
+  .brand-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+    padding: 0 4px;
+  }
+  .brand {
+    color: #aeb4bd;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 4px;
+  }
+  .solar {
+    width: 74px;
+    height: 20px;
+    border-radius: 3px;
+    background: repeating-linear-gradient(90deg, #4a3226 0 14px, #2c1f17 14px 17px);
+    box-shadow: 0 1px 2px rgba(0,0,0,.6) inset;
+  }
+
+  /* ============ LCD DISPLAY ============ */
+  .display {
+    border-radius: 10px;
+    padding: 14px 16px 12px;
+    margin-bottom: 16px;
+    background: linear-gradient(180deg, var(--lcd-bg-dark) 0%, var(--lcd-bg) 35%);
+    box-shadow:
+      0 3px 6px rgba(0,0,0,.5) inset,
+      0 1px 0 rgba(255,255,255,.06);
+    font-family: "Courier New", ui-monospace, monospace;
+    color: var(--lcd-ink);
+    position: relative;
+    overflow: hidden;
+  }
+  .display::after {           /* subtle glass glare */
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(115deg, rgba(255,255,255,.25) 0%, transparent 30%);
+    pointer-events: none;
+  }
+  .display-label {
+    font-size: 10px;
+    letter-spacing: 2px;
+    opacity: .65;
+    display: flex;
+    justify-content: space-between;
+  }
+  .display-value {
+    font-size: 42px;
+    font-weight: 700;
+    text-align: right;
+    line-height: 1.15;
+    letter-spacing: 1px;
+    text-shadow: 0 1px 0 rgba(255,255,255,.25);
+    min-height: 48px;
+  }
+  .display-sub {
+    font-size: 11px;
+    text-align: right;
+    letter-spacing: 1px;
+    opacity: .7;
+  }
+
+  /* ============ BUTTONS (shared) ============ */
+  button {
+    border: none;
+    cursor: pointer;
+    border-radius: 9px;
+    font-family: inherit;
+    color: #e8eaee;
+    background: linear-gradient(180deg, var(--key-top) 0%, var(--key) 100%);
+    box-shadow:
+      0 4px 0 #14161a,
+      0 6px 8px rgba(0,0,0,.45),
+      0 1px 0 rgba(255,255,255,.1) inset;
+    transition: transform .05s, box-shadow .05s;
+  }
+  button:active, button.pressed {
+    transform: translateY(3px);
+    box-shadow:
+      0 1px 0 #14161a,
+      0 2px 3px rgba(0,0,0,.4),
+      0 1px 0 rgba(255,255,255,.08) inset;
+  }
+
+  /* ============ MEMORY ROW (users) ============ */
+  .memory-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .memory-row button {
+    padding: 9px 4px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+  }
+  .memory-row .m-label { font-size: 8px; opacity: .55; letter-spacing: 2px; }
+  .memory-row button.active {
+    background: linear-gradient(180deg, #5a7d9c 0%, #456179 100%);
+    color: #fff;
+    box-shadow:
+      0 4px 0 #2b3d4e,
+      0 6px 8px rgba(0,0,0,.45),
+      0 0 12px rgba(110,160,210,.35);
+  }
+
+  /* ============ FUNCTION ROW (categories) ============ */
+  .function-row {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .function-row button {
+    padding: 8px 0 7px;
+    font-size: 17px;
+  }
+  .function-row button.active {
+    outline: 2px solid var(--key-op);
+    outline-offset: -2px;
+  }
+
+  /* ============ KEYPAD ============ */
+  .keypad {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  .keypad button {
+    height: 52px;
+    font-size: 21px;
+    font-weight: 600;
+  }
+  .keypad .op {
+    background: linear-gradient(180deg, var(--key-op-top) 0%, var(--key-op) 100%);
+    box-shadow: 0 4px 0 #8a4f05, 0 6px 8px rgba(0,0,0,.45), 0 1px 0 rgba(255,255,255,.2) inset;
+    color: #fff;
+  }
+  .keypad .op:active { box-shadow: 0 1px 0 #8a4f05, 0 2px 3px rgba(0,0,0,.4); }
+  .keypad .clear {
+    background: linear-gradient(180deg, var(--key-clear-top) 0%, var(--key-clear) 100%);
+    box-shadow: 0 4px 0 #6e2626, 0 6px 8px rgba(0,0,0,.45), 0 1px 0 rgba(255,255,255,.2) inset;
+  }
+  .keypad .clear:active { box-shadow: 0 1px 0 #6e2626, 0 2px 3px rgba(0,0,0,.4); }
+  .keypad .equals {
+    grid-column: span 2;
+    background: linear-gradient(180deg, var(--key-eq-top) 0%, var(--key-eq) 100%);
+    box-shadow: 0 4px 0 #2a5c30, 0 6px 8px rgba(0,0,0,.45), 0 1px 0 rgba(255,255,255,.2) inset;
+    font-size: 15px;
+    letter-spacing: 2px;
+  }
+  .keypad .equals:active { box-shadow: 0 1px 0 #2a5c30, 0 2px 3px rgba(0,0,0,.4); }
+
+  /* ============ PAPER TAPE (recent expenses) ============ */
+  .tape-wrap {
+    width: 300px;
+    filter: drop-shadow(0 14px 18px rgba(0,0,0,.45));
+  }
+  .tape {
+    background: #f7f4e8;
+    padding: 16px 18px 20px;
+    font-family: "Courier New", ui-monospace, monospace;
+    color: #44402f;
+    font-size: 12px;
+    clip-path: polygon(0 0, 5% 6px, 10% 0, 15% 6px, 20% 0, 25% 6px, 30% 0, 35% 6px, 40% 0, 45% 6px, 50% 0, 55% 6px, 60% 0, 65% 6px, 70% 0, 75% 6px, 80% 0, 85% 6px, 90% 0, 95% 6px, 100% 0,
+                       100% 100%, 95% calc(100% - 6px), 90% 100%, 85% calc(100% - 6px), 80% 100%, 75% calc(100% - 6px), 70% 100%, 65% calc(100% - 6px), 60% 100%, 55% calc(100% - 6px), 50% 100%, 45% calc(100% - 6px), 40% 100%, 35% calc(100% - 6px), 30% 100%, 25% calc(100% - 6px), 20% 100%, 15% calc(100% - 6px), 10% 100%, 5% calc(100% - 6px), 0 100%);
+  }
+  .tape h3 {
+    text-align: center;
+    font-size: 11px;
+    letter-spacing: 3px;
+    margin-bottom: 10px;
+    border-bottom: 1px dashed #b9b39c;
+    padding-bottom: 8px;
+  }
+  .tape-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 0;
+  }
+  .tape-row .amt { font-weight: 700; }
+  .tape-total {
+    border-top: 1px dashed #b9b39c;
+    margin-top: 8px;
+    padding-top: 8px;
+    display: flex;
+    justify-content: space-between;
+    font-weight: 700;
+  }
+  .tape-footer {
+    text-align: center;
+    margin-top: 10px;
+    font-size: 10px;
+    letter-spacing: 2px;
+    opacity: .55;
+  }
+
+  /* ============ LEGEND ============ */
+  .legend {
+    max-width: 340px;
+    color: #9aa1ab;
+    font-size: 12px;
+    line-height: 1.7;
+    background: rgba(255,255,255,.04);
+    border: 1px solid rgba(255,255,255,.08);
+    border-radius: 12px;
+    padding: 14px 18px;
+  }
+  .legend b { color: #d6dbe2; }
+  .legend span { color: var(--key-op-top); }
+</style>
+</head>
+<body>
+
+<div class="calculator">
+  <div class="brand-row">
+    <div class="brand">GASTITO</div>
+    <div class="solar"></div>
+  </div>
+
+  <div class="display">
+    <div class="display-label">
+      <span id="modeLabel">BALANCE</span>
+      <span id="activeUserLabel">ALICE</span>
+    </div>
+    <div class="display-value" id="displayValue">32.25</div>
+    <div class="display-sub" id="displaySub">YOU ARE OWED ▲</div>
+  </div>
+
+  <!-- Users = memory registers -->
+  <div class="memory-row">
+    <button class="active" data-user="ALICE"><span class="m-label">M1</span>ALICE</button>
+    <button data-user="BOB"><span class="m-label">M2</span>BOB</button>
+    <button data-user="CHARLIE"><span class="m-label">M3</span>CHARLIE</button>
+  </div>
+
+  <!-- Categories = scientific function keys -->
+  <div class="function-row">
+    <button data-cat="FOOD" title="Food">🍔</button>
+    <button data-cat="TRANS" title="Transport">🚌</button>
+    <button data-cat="FUN" title="Entertainment">🎮</button>
+    <button data-cat="UTIL" title="Utilities">💡</button>
+    <button data-cat="SHOP" title="Shopping">🛍️</button>
+  </div>
+
+  <div class="keypad">
+    <button data-key="7">7</button>
+    <button data-key="8">8</button>
+    <button data-key="9">9</button>
+    <button class="op" data-key="/">÷</button>
+
+    <button data-key="4">4</button>
+    <button data-key="5">5</button>
+    <button data-key="6">6</button>
+    <button class="op" data-key="*">×</button>
+
+    <button data-key="1">1</button>
+    <button data-key="2">2</button>
+    <button data-key="3">3</button>
+    <button class="op" data-key="-">−</button>
+
+    <button data-key="0">0</button>
+    <button data-key=".">.</button>
+    <button class="clear" data-key="C">C</button>
+    <button class="op" data-key="+">+</button>
+
+    <button class="equals" data-key="SPLIT">SPLIT =</button>
+    <button class="op" data-key="ENT">ENT</button>
+  </div>
+</div>
+
+<!-- Recent expenses = paper tape -->
+<div class="tape-wrap">
+  <div class="tape">
+    <h3>· RECENT EXPENSES ·</h3>
+    <div class="tape-row"><span>Dinner at restaurant</span><span class="amt">$120.00</span></div>
+    <div class="tape-row"><span>Gas for road trip</span><span class="amt">$85.50</span></div>
+    <div class="tape-row"><span>Electricity bill</span><span class="amt">$10.00*</span></div>
+    <div class="tape-total"><span>TOTAL</span><span>$215.50</span></div>
+    <div class="tape-footer">* 15000 ARS @ 1500/USD — THANK YOU</div>
+  </div>
+</div>
+
+<div class="legend">
+  <b>Concept map:</b><br>
+  <span>LCD display</span> → selected user's net balance / amount being entered<br>
+  <span>M1·M2·M3 keys</span> → user selector ("memory registers")<br>
+  <span>Function keys</span> → expense categories<br>
+  <span>Keypad</span> → amount entry · <span>SPLIT =</span> saves an equal-split expense<br>
+  <span>Paper tape</span> → recent expenses ledger for the active user
+</div>
+
+<script>
+  // --- tiny demo logic (mockup only) ---
+  const balances = { ALICE: 32.25, BOB: 2.75, CHARLIE: -35.00 };
+  let activeUser = 'ALICE';
+  let entering = false;
+  let entry = '';
+
+  const valueEl = document.getElementById('displayValue');
+  const subEl = document.getElementById('displaySub');
+  const modeEl = document.getElementById('modeLabel');
+  const userEl = document.getElementById('activeUserLabel');
+
+  function showBalance() {
+    entering = false; entry = '';
+    const b = balances[activeUser];
+    valueEl.textContent = Math.abs(b).toFixed(2);
+    subEl.textContent = b >= 0 ? 'YOU ARE OWED ▲' : 'YOU OWE ▼';
+    modeEl.textContent = 'BALANCE';
+  }
+
+  document.querySelectorAll('.memory-row button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.memory-row button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      activeUser = btn.dataset.user;
+      userEl.textContent = activeUser;
+      showBalance();
+    });
+  });
+
+  document.querySelectorAll('.function-row button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.function-row button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    });
+  });
+
+  document.querySelectorAll('.keypad button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const k = btn.dataset.key;
+      if (/[0-9.]/.test(k)) {
+        if (!entering) { entering = true; entry = ''; modeEl.textContent = 'ENTER AMOUNT'; subEl.textContent = 'PRESS SPLIT = TO SAVE'; }
+        if (k === '.' && entry.includes('.')) return;
+        entry += k;
+        valueEl.textContent = entry || '0';
+      } else if (k === 'C') {
+        showBalance();
+      } else if (k === 'SPLIT' && entering && entry) {
+        const total = parseFloat(entry);
+        const share = (total / 3).toFixed(2);
+        valueEl.textContent = share;
+        modeEl.textContent = 'SAVED · PER PERSON';
+        subEl.textContent = total.toFixed(2) + ' ÷ 3 USERS';
+        entering = false; entry = '';
+      }
+    });
+  });
+</script>
+
+</body>
+</html>
